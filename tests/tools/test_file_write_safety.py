@@ -687,5 +687,145 @@ class TestProtectedInstructionFiles:
         assert rendered["choices"] == ["once", "deny"]
 
 
+class TestHermesHomeRootResolvesToInstallRoot:
+    """Regression: ``_get_real_hermes_home()`` must return the top-level
+    ``~/.hermes`` regardless of which profile session is active.
+
+    Before the fix, the helper cached ``get_hermes_home()`` verbatim, which
+    yields the per-profile dir (``~/.hermes/profiles/<name>``) under a
+    profile session. That narrowed the agent-instruction gate's home
+    exemption to the active profile only, so a worker running under
+    ``coding-head`` writing to a sibling profile's ``SOUL.md`` (e.g.
+    ``~/.hermes/profiles/sally/SOUL.md``) fell outside the exemption and
+    was blocked by the basename check — even though it is the agent install
+    itself and is already governed by the cross-profile guard and
+    write_approval. Fixes t_f2713da1 / unblocks t_4e288081.
+
+    Tests drive the helper via ``HERMES_HOME`` env + a profile-name suffix
+    so we don't have to monkeypatch ``hermes_constants``. ``get_hermes_home``
+    reads ``HERMES_HOME`` directly (verified in hermes_constants.py), and
+    the helper walks up one level when its parent is named ``profiles`` —
+    so pointing ``HERMES_HOME`` at ``<tmp>/.hermes/profiles/coding-head``
+    simulates a per-profile session without touching the real install.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _reset_cache(self, tmp_path, monkeypatch):
+        """Each test gets a fresh ``_get_real_hermes_home`` resolution
+        against a controlled fake install rooted at ``tmp_path``."""
+        import tools.file_tools as ft
+        ft._real_hermes_home_loaded = False
+        ft._real_hermes_home_cached = None
+
+        # Build a fake install: <tmp>/.hermes/profiles/<active_profile>.
+        install_root = tmp_path / ".hermes"
+        active_profile_home = install_root / "profiles" / "coding-head"
+        active_profile_home.mkdir(parents=True)
+
+        monkeypatch.setenv("HERMES_HOME", str(active_profile_home))
+        # Drop any context-var override so env is authoritative.
+        try:
+            from hermes_constants import reset_hermes_home_override
+            reset_hermes_home_override()
+        except Exception:
+            pass
+
+        yield install_root
+
+        ft._real_hermes_home_loaded = False
+        ft._real_hermes_home_cached = None
+
+    def test_per_profile_hermes_home_walks_up_to_install_root(self, _reset_cache):
+        """``HERMES_HOME`` set to a per-profile dir must resolve to the
+        top-level install root after the fix."""
+        import tools.file_tools as ft
+        install_root = str(_reset_cache.resolve())
+        result = ft._get_real_hermes_home()
+        assert result == install_root, (
+            f"expected install root {install_root!r}, got {result!r}"
+        )
+
+    def test_sibling_profile_soul_md_not_gated(self, _reset_cache):
+        """The original symptom: ``coding-head`` worker writing
+        ``sally/SOUL.md`` (sibling profile) must NOT be flagged by the
+        basename gate — the file is the agent install itself."""
+        import tools.file_tools as ft
+        install_root = _reset_cache
+        # Materialize the sibling profile dir so realpath doesn't error.
+        sibling_dir = install_root / "profiles" / "sally"
+        sibling_dir.mkdir(parents=True, exist_ok=True)
+        sibling_soul = sibling_dir / "SOUL.md"
+        sibling_soul.write_text("# sally soul\n", encoding="utf-8")
+
+        reason = ft._protected_instruction_reason(str(sibling_soul))
+        assert reason is None, (
+            f"sibling profile SOUL.md was gated: {reason!r} — "
+            "this is the t_f2713da1 regression"
+        )
+
+    def test_install_root_agents_md_is_exempt(self, _reset_cache):
+        """``~/.hermes/hermes-agent/AGENTS.md`` is the install itself, not a
+        project repo — must be exempt after the fix."""
+        import tools.file_tools as ft
+        install_root = _reset_cache
+        # The fake install doesn't contain a real ``hermes-agent`` subtree,
+        # so we point at any file path nested under the install root.
+        install_file = install_root / "hermes-agent" / "AGENTS.md"
+        install_file.parent.mkdir(parents=True, exist_ok=True)
+        install_file.write_text("# hermes-agent\n", encoding="utf-8")
+
+        reason = ft._protected_instruction_reason(str(install_file))
+        assert reason is None, (
+            f"install-root AGENTS.md should be exempt, got: {reason!r}"
+        )
+
+    def test_project_local_agents_md_outside_hermes_still_gated(self, tmp_path):
+        """Invariant preservation: a project repo's AGENTS.md outside
+        ``~/.hermes`` must still be gated — that's the whole point of the
+        gate.
+
+        Re-points HERMES_HOME at a sibling install root under ``tmp_path``
+        so the test's own ``_reset_cache`` isn't relied on for this case.
+        """
+        import tools.file_tools as ft
+
+        # Independent fake install so the project path is clearly outside it.
+        install_root = tmp_path / "isolated" / ".hermes"
+        profile_home = install_root / "profiles" / "coding-head"
+        profile_home.mkdir(parents=True)
+        ft._real_hermes_home_loaded = False
+        ft._real_hermes_home_cached = None
+        token = None
+        try:
+            import hermes_constants
+            token = hermes_constants.set_hermes_home_override(str(profile_home))
+            project_agents_md = tmp_path / "some-project" / "AGENTS.md"
+            project_agents_md.parent.mkdir(parents=True)
+            project_agents_md.write_text("# project\n", encoding="utf-8")
+
+            reason = ft._protected_instruction_reason(str(project_agents_md))
+            assert reason is not None, (
+                "project-local AGENTS.md outside ~/.hermes must remain gated"
+            )
+            assert reason.lower() == "agents.md"
+        finally:
+            if token is not None:
+                try:
+                    import hermes_constants as _hc
+                    _hc.reset_hermes_home_override(token)
+                except Exception:
+                    pass
+            ft._real_hermes_home_loaded = False
+            ft._real_hermes_home_cached = None
+
+    def test_protected_instruction_basenames_unchanged(self):
+        """Invariant: we must not have touched the basenames set (the gate's
+        intent is correct and should remain gated)."""
+        import tools.file_tools as ft
+        assert ft._PROTECTED_INSTRUCTION_BASENAMES == frozenset({
+            "agents.md", "claude.md", "soul.md", ".cursorrules",
+        })
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

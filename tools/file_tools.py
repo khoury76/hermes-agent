@@ -742,14 +742,33 @@ _real_hermes_home_loaded = False
 
 
 def _get_real_hermes_home() -> str | None:
-    """Return the realpath of the authoritative Hermes home (cached)."""
+    """Return the realpath of the authoritative Hermes home (cached).
+
+    Invariant: the returned path is the TOP-LEVEL hermes install root
+    (``~/.hermes``), NOT the per-profile dir (``~/.hermes/profiles/<name>``).
+    This root is what the agent-instruction gate exempts, so writes to any
+    profile's SOUL.md (sibling or active) are governed by the cross-profile
+    guard and write_approval, not by this per-basename gate.
+
+    ``hermes_constants.get_hermes_home()`` returns the per-profile home when a
+    profile session is active, so we walk up from ``/profiles/<name>`` to the
+    install root before caching. Custom install layouts that don't have a
+    ``profiles/`` segment are returned as-is.
+    """
     global _real_hermes_home_cached, _real_hermes_home_loaded
     if _real_hermes_home_loaded:
         return _real_hermes_home_cached
     _real_hermes_home_loaded = True
     try:
         from hermes_constants import get_hermes_home
-        _real_hermes_home_cached = os.path.realpath(str(get_hermes_home()))
+        resolved = os.path.realpath(str(get_hermes_home()))
+        # Walk up from /profiles/<name> to the install root so the
+        # agent-instruction gate's home exemption covers every profile's
+        # SOUL.md regardless of which profile is the active session.
+        parent = os.path.dirname(resolved)
+        if os.path.basename(parent) == "profiles":
+            resolved = os.path.dirname(parent)
+        _real_hermes_home_cached = resolved
     except Exception:
         try:
             _real_hermes_home_cached = os.path.realpath(_expand_tilde("~/.hermes"))
