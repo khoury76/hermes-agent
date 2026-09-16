@@ -559,6 +559,20 @@ class GatewayTurnMixin:
         hs.failure_cooldown_seconds = _knob(
             "hygiene_failure_cooldown_seconds", hs.failure_cooldown_seconds, float, allow_zero=True,
         )
+        # Compression-plan threshold as a fraction of the model's context length. Clamped:
+        # below 0.1 hygiene would fire on routine turns; above 0.95 it races the hard warn
+        # valve. Invalid values keep the 0.85 default (deliberately above the agent
+        # compressor's 0.50 — a safety net for sessions that grew between turns).
+        _raw_threshold = _comp_cfg.get("hygiene_threshold_pct")
+        if _raw_threshold is not None:
+            try:
+                _parsed_threshold = float(_raw_threshold)
+            except (TypeError, ValueError):
+                _parsed_threshold = 0.85
+            # NaN/inf are "parsed" but meaningless for a fraction; treat as invalid.
+            if _parsed_threshold != _parsed_threshold or _parsed_threshold in (float("inf"), float("-inf")):
+                _parsed_threshold = 0.85
+            hs.threshold_pct = min(0.95, max(0.1, _parsed_threshold))
 
     async def _hmwa_hygiene_settings(self, source, session_key):
         """Resolve model/provider/context-length + hygiene knobs (fail-soft: errors keep defaults).
