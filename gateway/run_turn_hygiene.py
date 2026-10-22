@@ -82,6 +82,11 @@ class GatewayTurnHygieneMixin:
             return parsed if (parsed >= 0 if allow_zero else parsed > 0) else current
 
         hs.hard_msg_limit = _knob("hygiene_hard_message_limit", hs.hard_msg_limit, int)
+        # Token cap on the summarizer payload. 0 / absent disables it and leaves the pure
+        # message-count bound; a positive value additionally bounds estimated tokens.
+        hs.max_payload_tokens = _knob(
+            "hygiene_max_payload_tokens", hs.max_payload_tokens, int, allow_zero=True,
+        )
         hs.timeout_seconds = _knob("hygiene_timeout_seconds", hs.timeout_seconds, float)
         hs.total_ceiling_seconds = _knob("hygiene_total_ceiling_seconds", hs.total_ceiling_seconds, float)
         # The ceiling can never be tighter than one idle window, or the extension loop would be dead code.
@@ -815,14 +820,17 @@ class GatewayTurnHygieneMixin:
 
     @staticmethod
     def _bound_hygiene_payload(history, hs, session_entry):
-        """``bound_model_input_without_hygiene`` over ``hs.hard_msg_limit``, with one INFO line when the
-        cut is real. Below the limit this is the identity — no allocation, no behaviour change."""
+        """``bound_model_input_without_hygiene`` over ``hs.hard_msg_limit`` plus the optional token cap,
+        with one INFO line when the cut is real. Below both bounds this is the identity — no
+        allocation, no behaviour change."""
         from gateway.run_turn import bound_model_input_without_hygiene
-        bounded = bound_model_input_without_hygiene(history, hs.hard_msg_limit)
+        token_cap = getattr(hs, "max_payload_tokens", 0) or 0
+        bounded = bound_model_input_without_hygiene(history, hs.hard_msg_limit, token_cap)
         if bounded is not history:
             logger.info(
                 "Session hygiene did not land for %s: bounding the model payload to %s of %s "
-                "messages (hard limit %s) — the stored transcript is unchanged",
+                "messages (hard limit %s%s) — the stored transcript is unchanged",
                 session_entry.session_id, len(bounded), len(history), hs.hard_msg_limit,
+                f", token cap {token_cap:,}" if token_cap else "",
             )
         return bounded

@@ -3869,6 +3869,11 @@ class GatewayRunner(
         base_url: Optional[str]
         api_key: Optional[str]
         data: Any
+        # Optional cap on the ESTIMATED token size of the payload handed to the summarizer. The
+        # message-count bound alone cannot protect against sessions whose recent rows are huge
+        # (heavy tool output): 150 messages can still be hundreds of thousands of tokens, which
+        # blows the turn-hold and defers compression again. 0 disables the token bound.
+        max_payload_tokens: int = 0
 
     @dataclasses.dataclass
     class _HygieneAttempt:

@@ -116,7 +116,9 @@ def is_context_overflow_failure_result(agent_result: dict, history_len: int) -> 
 _HYGIENE_SETUP_ROLES = ("system", "session_meta")
 
 
-def bound_model_input_without_hygiene(history: list[Any], limit: int) -> list[Any]:
+def bound_model_input_without_hygiene(
+    history: list[Any], limit: int, token_limit: int = 0,
+) -> list[Any]:
     """Fail-closed in-context bound for a turn where hygiene has not landed (#111988).
 
     Keeps the leading ``system``/``session_meta`` setup rows plus the newest tail, total <= ``limit``.
@@ -124,8 +126,14 @@ def bound_model_input_without_hygiene(history: list[Any], limit: int) -> list[An
     transcript is never touched, so the agent's durable-prefix slice (``history_offset``) is
     unaffected. Returns ``history`` unchanged — same object — when nothing needs dropping, so the
     landed-compression and below-the-limit paths stay byte-identical.
+
+    ``token_limit`` (0 = disabled) additionally bounds the ESTIMATED token size of the kept slice by
+    dropping more from the oldest end. The message-count bound alone cannot protect against a
+    transcript whose recent rows are enormous (heavy tool output): N messages can still be hundreds
+    of thousands of tokens, which is exactly what blows the summarizer's turn-hold. When
+    ``token_limit`` is 0 the ``limit``-only behaviour is byte-identical to before.
     """
-    if len(history) <= limit:
+    if len(history) <= limit and not token_limit:
         return history
     head_end = 0
     while (head_end < len(history) and isinstance(history[head_end], dict)
@@ -133,13 +141,37 @@ def bound_model_input_without_hygiene(history: list[Any], limit: int) -> list[An
         head_end += 1
     # Always leave room for the newest row: a setup-only payload would answer nothing.
     head_end = min(head_end, limit - 1)
-    tail_start = len(history) - (limit - head_end)
-    # Never start the kept tail on a tool result: its parent assistant(tool_calls) row is dropped
-    # with it, and an orphaned tool result is an invalid sequence for every provider.
-    while (tail_start < len(history) and isinstance(history[tail_start], dict)
-           and history[tail_start].get("role") == "tool"):
-        tail_start += 1
-    return history[:head_end] + history[tail_start:]
+    # ``max(head_end, ...)`` keeps the tail contiguous with the head when the transcript is already
+    # within ``limit`` (only reachable when ``token_limit`` is set) — without it the index goes
+    # negative and the slice would duplicate rows.
+    tail_start = max(head_end, len(history) - (limit - head_end))
+
+    def _skip_orphan_tool_rows(idx: int) -> int:
+        # Never start the kept tail on a tool result: its parent assistant(tool_calls) row is
+        # dropped with it, and an orphaned tool result is an invalid sequence for every provider.
+        while (idx < len(history) and isinstance(history[idx], dict)
+               and history[idx].get("role") == "tool"):
+            idx += 1
+        return idx
+
+    tail_start = _skip_orphan_tool_rows(tail_start)
+
+    if token_limit:
+        # Per-row estimates once, then walk the tail from the oldest end subtracting as we go —
+        # O(n) rather than re-estimating the whole slice on every iteration.
+        from agent.model_metadata import estimate_messages_tokens_rough
+        row_tokens = [estimate_messages_tokens_rough([row]) for row in history]
+        kept_tokens = sum(row_tokens[:head_end]) + sum(row_tokens[tail_start:])
+        # The newest row is always kept, so stop one short of the end.
+        while tail_start < len(history) - 1 and kept_tokens > token_limit:
+            kept_tokens -= row_tokens[tail_start]
+            tail_start += 1
+            nxt = _skip_orphan_tool_rows(tail_start)
+            kept_tokens -= sum(row_tokens[tail_start:nxt])
+            tail_start = nxt
+
+    kept = history[:head_end] + history[tail_start:]
+    return history if len(kept) == len(history) else kept
 
 
 def hygiene_no_commit_reason(agent) -> str:
