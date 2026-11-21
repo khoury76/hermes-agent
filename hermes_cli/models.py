@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import contextvars
 import copy
-import gzip
 import json
 import logging
 import os
@@ -65,6 +64,7 @@ from hermes_cli.models_local import (
     _root_for_ollama_native_api,
     fetch_ollama_cloud_models)
 
+from hermes_cli.http_body import decode_response_body
 logger = logging.getLogger(__name__)
 
 
@@ -80,9 +80,7 @@ def _get_json(
     call time so monkeypatching ``_urlopen_model_catalog_request`` still applies). Raises on failure."""
     req = urllib.request.Request(url, headers=headers or {})
     with (opener or _urlopen_model_catalog_request)(req, timeout=timeout, **open_kwargs) as resp:
-        body = resp.read()
-        if req.get_header("Accept-encoding") == "gzip" and resp.headers.get("Content-Encoding", "").lower() == "gzip":
-            body = gzip.decompress(body)
+        body = decode_response_body(resp.read(), resp.headers)
         return json.loads(body.decode())
 
 

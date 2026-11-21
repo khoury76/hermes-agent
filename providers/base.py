@@ -573,6 +573,7 @@ class ProviderProfile:
         import json
         import urllib.request
 
+        from hermes_cli.http_body import decode_response_body
         from hermes_cli.urllib_security import open_credentialed_url
 
         req = urllib.request.Request(url)
@@ -588,7 +589,7 @@ class ProviderProfile:
 
         try:
             with open_credentialed_url(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode())
+                data = json.loads(decode_response_body(resp.read(), resp.headers).decode())
             items = data if isinstance(data, list) else data.get("data", [])
             from hermes_cli.chat_catalog import chat_catalog_ids
 

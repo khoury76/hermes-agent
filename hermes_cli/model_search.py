@@ -5,6 +5,10 @@ from __future__ import annotations
 # Lowercased wire id → extra tokens appended to the search haystack only.
 _MODEL_SEARCH_ALIASES: dict[str, tuple[str, ...]] = {
     "k3": ("kimi-k3", "kimi"),
+    # Kimi Coding serves the K3.1 generation under bare wire ids. Keep ONE canonical picker
+    # row per model (the curated slug) while the bare id stays findable by search.
+    "k3.1-pro": ("kimi-k3.1-pro", "kimi"),
+    "k3.1-pro-highspeed": ("kimi-k3.1-pro-highspeed", "kimi"),
     # OpenCode Zen serves the "Ox Alpha" stealth model under an opaque
     # preview slug; let users find it by its public codename.
     "x-preview-f-free": ("ox-alpha", "ox")}
