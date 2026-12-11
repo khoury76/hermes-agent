@@ -1533,6 +1533,20 @@ _OPENCODE_FREE_EXCLUDED_MODELS = frozenset(
     {"ox-alpha-free", "deepseek-v4-flash-free", "x-preview-f-free"}
 )
 
+# Per-provider ids the vendor still LISTS but this account cannot use: retired upstream (HTTP 404
+# "no longer available") or gated to a paid tier (free-tier quota ``limit: 0``). Filtered out of
+# every picker path — live row, curated floor and cache merge — so no layer can re-offer a slug
+# that 404s or silently falls back to another provider.
+_DELISTED_MODELS: dict[str, frozenset[str]] = {
+    "gemini": frozenset({
+        # retired upstream
+        "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite",
+        "gemini-4-argon", "gemini-3-pro-preview",
+        # free-tier quota limit: 0 — unreachable on this account's plan
+        "gemini-4-carbon", "gemini-4-neon", "gemini-pro-latest", "gemini-3.1-pro-preview",
+    }),
+}
+
 
 def _catalog_fetcher(normalized: str):
     """The built-in fetcher for *normalized*, else its profile's ``picker_catalog`` hook, else None."""
@@ -1612,9 +1626,17 @@ def _drop_delisted_opencode_models(normalized: str, rows: Optional[list[str]]) -
     """The relay still LISTS delisted ids it no longer serves, and the curated floor (merged back in
     as the secondary half, or served alone when there is no key) carries retired ids too. Filter the
     FINAL rows for the live-first Zen/Go pickers so no path can offer a slug that 401s (#111749,
-    #115496)."""
-    if rows and normalized in _LIVE_FIRST_PICKER_PROVIDERS:
-        return type(rows)(m for m in rows if str(m).lower() not in _OPENCODE_FREE_EXCLUDED_MODELS)
+    #115496). ``_DELISTED_MODELS`` extends the same choke point to any other provider."""
+    if not rows:
+        return rows
+    delisted = _DELISTED_MODELS.get(normalized)
+    if normalized in _LIVE_FIRST_PICKER_PROVIDERS:
+        return type(rows)(
+            m for m in rows
+            if str(m).lower() not in _OPENCODE_FREE_EXCLUDED_MODELS
+            and (delisted is None or str(m).lower() not in delisted))
+    if delisted:
+        return type(rows)(m for m in rows if str(m).lower() not in delisted)
     return rows
 
 
