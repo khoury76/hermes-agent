@@ -224,8 +224,11 @@ _PROVIDER_MODELS: dict[str, list[str]] = _CuratedCatalog({
         "z-ai/glm-5.3", "z-ai/glm-5.2", "moonshotai/kimi-k2.6", "minimaxai/minimax-m3",
     ],
     "kimi-coding": [
-        "kimi-k3", "kimi-k2.7-code", "kimi-k2.6", "kimi-k2.5", "kimi-for-coding", "kimi-for-coding-highspeed",
-        "kimi-k2-thinking", "kimi-k2-thinking-turbo", "kimi-k2-turbo-preview", "kimi-k2-0905-preview",
+        # Mirrors the coding plan's live catalog (api.kimi.com/coding /v1/models, 2026-12):
+        # K2-era ids were delisted upstream; K3 retires 2026-12-18 per the endpoint's
+        # display names — the (fixed) live probe prunes it automatically once it does.
+        "kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed",
+        "kimi-for-coding", "kimi-for-coding-highspeed",
     ],
     "kimi-coding-cn": [
         "kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6", "kimi-k2.5",

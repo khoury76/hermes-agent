@@ -352,7 +352,8 @@ DEFAULT_CONTEXT_LENGTHS = {
     "grok-2-vision": 8192, "grok-4-fast": 2000000, "grok-4.20": 1000000,
     "grok-4.7": 500000, "grok-4.6": 500000, "grok-4.5": 500000, "grok-4.3": 1000000, "grok-4": 256000,
     "grok-3": 131072, "grok-2": 131072, "grok": 131072,
-    # Kimi — K3 is 1 Mi (matches the endpoint-scoped override); older Kimi 256K.
+    # Kimi — K3 / K3.1 Pro are 1 Mi (matches the endpoint-scoped override); older Kimi 256K.
+    "kimi-k3.1-pro-highspeed": 1_048_576, "kimi-k3.1-pro": 1_048_576,
     "kimi-k3": 1_048_576, "kimi": 262144,
     # Upstage Solar — /v1/models returns no context_length. Later generations and new lineups
     # default to 512K (Upstage /v1/solar/models max_model_len, 2026-09).
@@ -599,7 +600,10 @@ def _ollama_show_context(data: dict[str, Any], *, gguf_first: bool, minimum: Opt
 
 # (host, canonical paths, model ids, context) — see _endpoint_scoped_context_length.
 _ENDPOINT_SCOPED_CONTEXT = (
-    ("api.kimi.com", {"/coding", "/coding/v1"}, {"k3", "kimi-k3", "kimi-k3-cot"}, 1_048_576),
+    ("api.kimi.com", {"/coding", "/coding/v1"},
+     {"k3", "kimi-k3", "kimi-k3-cot", "k3.1-pro", "kimi-k3.1-pro", "k3.1-pro-highspeed", "kimi-k3.1-pro-highspeed"},
+     1_048_576),
+    ("api.kimi.com", {"/coding", "/coding/v1"}, {"k3-256k"}, 262_144),
     ("integrate.api.nvidia.com", {"/v1"}, {"deepseek-ai/deepseek-v4-pro"}, 262_144),
 )
 

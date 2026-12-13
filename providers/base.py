@@ -658,7 +658,17 @@ class ProviderProfile:
 
         try:
             with open_credentialed_url(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode())
+                raw = resp.read()
+                # Decompress keyed off the RESPONSE: a server may gzip a body the
+                # client never explicitly asked to compress (Kimi Coding gzips
+                # whenever the profile advertises ``Accept-Encoding: gzip``). A bare
+                # ``.decode()`` then raises UnicodeDecodeError and the whole live
+                # catalog silently falls back to the static list.
+                if resp.headers.get("Content-Encoding", "").lower() == "gzip" or raw[:2] == b"\x1f\x8b":
+                    import gzip as _gzip
+
+                    raw = _gzip.decompress(raw)
+                data = json.loads(raw.decode())
             items = data if isinstance(data, list) else data.get("data", [])
             from hermes_cli.chat_catalog import chat_catalog_ids
 

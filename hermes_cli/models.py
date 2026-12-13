@@ -83,7 +83,9 @@ def _get_json(
     req = urllib.request.Request(url, headers=headers or {})
     with (opener or _urlopen_model_catalog_request)(req, timeout=timeout, **open_kwargs) as resp:
         body = resp.read()
-        if req.get_header("Accept-encoding") == "gzip" and resp.headers.get("Content-Encoding", "").lower() == "gzip":
+        # Key off the RESPONSE's Content-Encoding (plus the gzip magic bytes), never the
+        # request's Accept-Encoding: a server may gzip a body it was never asked to compress.
+        if resp.headers.get("Content-Encoding", "").lower() == "gzip" or body[:2] == b"\x1f\x8b":
             body = gzip.decompress(body)
         return json.loads(body.decode())
 
