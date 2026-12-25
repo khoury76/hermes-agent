@@ -997,6 +997,39 @@ class TestBuildAnthropicKwargs:
         assert "temperature" not in kwargs
         assert kwargs["max_tokens"] == 4096
 
+    def test_minimax_gets_effort_not_ignored_budget(self):
+        """MiniMax parses budget_tokens and ignores it; output_config.effort is its only depth knob.
+
+        Without this, a configured effort of max/ultra silently collapsed to the medium budget.
+        """
+        for effort, expected in [("max", "max"), ("ultra", "max"), ("low", "low"), ("medium", "medium")]:
+            kwargs = build_anthropic_kwargs(
+                model="MiniMax-M4",
+                messages=[{"role": "user", "content": "think hard"}],
+                tools=None,
+                max_tokens=4096,
+                reasoning_config={"enabled": True, "effort": effort},
+                base_url="https://api.minimax.io/anthropic",
+            )
+            assert kwargs["output_config"] == {"effort": expected}, effort
+            assert "thinking" not in kwargs, effort
+            assert "temperature" not in kwargs, effort
+            assert kwargs["max_tokens"] == 4096, effort
+
+    def test_non_minimax_endpoint_keeps_manual_budget(self):
+        """A non-MiniMax endpoint serving the same model name still gets budget_tokens."""
+        kwargs = build_anthropic_kwargs(
+            model="MiniMax-M4",
+            messages=[{"role": "user", "content": "think hard"}],
+            tools=None,
+            max_tokens=4096,
+            reasoning_config={"enabled": True, "effort": "high"},
+            base_url="https://api.anthropic.com",
+        )
+        assert kwargs["thinking"]["type"] == "enabled"
+        assert kwargs["thinking"]["budget_tokens"] == 16000
+        assert "output_config" not in kwargs
+
 
     def test_fable_class_models_route_as_adaptive_thinking(self):
         """Invariant: unknown/new Claude models default to the modern (4.7+)

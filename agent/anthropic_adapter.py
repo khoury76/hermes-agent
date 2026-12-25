@@ -730,12 +730,19 @@ def _apply_claude_code_identity(system, anthropic_tools, anthropic_messages, to_
     return system
 
 
-def _thinking_kwargs(reasoning_config: dict[str, Any], model: str, effective_max_tokens: int) -> dict[str, Any]:
+def _thinking_kwargs(reasoning_config: dict[str, Any], model: str, effective_max_tokens: int,
+                     base_url: str | None = None) -> dict[str, Any]:
     """Map ``reasoning_config`` to Anthropic thinking kwargs. Adaptive models (Claude 4.6+,
     Kimi/Moonshot) get ``thinking.type=adaptive`` + ``output_config.effort``; older models and
-    manual-only compat endpoints (MiniMax) get budget_tokens. Haiku through 4.5 gets none. On
+    manual-only compat endpoints get budget_tokens. Haiku through 4.5 gets none. On
     4.7+ ``thinking.display`` defaults to "omitted", hiding the reasoning Hermes shows in its CLI,
-    so "summarized" is requested to keep the activity feed populated."""
+    so "summarized" is requested to keep the activity feed populated.
+
+    MiniMax's Anthropic-compatible endpoints parse ``budget_tokens`` and then ignore it: depth is
+    exposed only through ``output_config.effort``. Without ``base_url`` the manual path was chosen
+    for every non-Claude model, so a configured effort of ``max``/``ultra`` silently collapsed to
+    the medium budget. Verified live against MiniMax-M4 (effort low -> 242 thinking chars,
+    max -> 389), so MiniMax now gets the effort knob and no ignored budget."""
     if reasoning_config.get("enabled") is False:
         # Adaptive models think by DEFAULT, so omitting the parameter is not a disable — the user
         # silently keeps paying. Mandatory-thinking models 400 on the disable, so they keep the
@@ -751,6 +758,9 @@ def _thinking_kwargs(reasoning_config: dict[str, Any], model: str, effective_max
         if adaptive_effort == "xhigh" and not _supports_xhigh_effort(model):
             adaptive_effort = "max"
         return {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": adaptive_effort}}
+    if _is_minimax_anthropic_endpoint(base_url):
+        # MiniMax accepts and then ignores budget_tokens; output_config.effort is its only depth knob.
+        return {"output_config": {"effort": ADAPTIVE_EFFORT_MAP.get(effort, "medium")}}
     budget = THINKING_BUDGET.get(effort, 8000)
     return {
         "thinking": {"type": "enabled", "budget_tokens": budget},
@@ -817,7 +827,7 @@ def build_anthropic_kwargs(
     # reasoning blocks stay populated — matching 4.6 behavior and preserving the activity-feed UX during
     # long tool runs.
     if reasoning_config and isinstance(reasoning_config, dict):
-        kwargs.update(_thinking_kwargs(reasoning_config, model, effective_max_tokens))
+        kwargs.update(_thinking_kwargs(reasoning_config, model, effective_max_tokens, base_url))
     # Safety net so upstream 4.6 -> 4.7 migrations don't need coordinated edits everywhere callers
     # (auxiliary_client, ...) set sampling params.
     if _forbids_sampling_params(model):
